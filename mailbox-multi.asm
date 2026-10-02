@@ -33,8 +33,8 @@
 %define SYS_EXIT   60
 
 section .data
-mail_path: db "/home/geir/.mail", 0
-lock_path: db "/home/geir/.mail.lock", 0
+mail_sfx:  db "/.mail", 0
+lock_sfx:  db "/.mail.lock", 0
 
 ; 24-bit RGB SGR escapes (matches the existing mailbox.asm palette).
 sgr_G:    db 27, "[38;2;251;189;143m"
@@ -54,11 +54,22 @@ section .bss
 mail_buf:  resb 256                ; ~/.mail contents
 out_buf:   resb 512                ; assembled output
 dot_state: resb 1                  ; 1 = lock present, 0 = not
+mail_path: resb 300                ; $HOME/.mail
+lock_path: resb 300                ; $HOME/.mail.lock
 
 section .text
+%include "home.inc"
 global _start
 
 _start:
+    mov rcx, [rsp]
+    lea rsi, [rsp + rcx*8 + 16]          ; envp
+    lea rdi, [mail_path]
+    lea rdx, [mail_sfx]
+    call home_join
+    lea rdi, [lock_path]
+    lea rdx, [lock_sfx]
+    call home_join
     ; Argv: argc @ [rsp], argv[0] @ [rsp+8], argv[1..] @ [rsp+16]+...
     mov rax, [rsp]
     cmp rax, 2

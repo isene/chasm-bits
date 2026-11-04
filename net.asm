@@ -62,6 +62,9 @@
 %define NL80211_ATTR_IFTYPE   5
 %define NL80211_ATTR_STA_INFO 21
 %define NL80211_ATTR_SSID     52
+%define NL80211_ATTR_BSS      47
+%define NL80211_BSS_INFORMATION_ELEMENTS 6
+%define NL80211_BSS_STATUS    9
 %define NL80211_STA_INFO_SIGNAL 7
 %define NL80211_IFTYPE_STATION  2
 
@@ -92,6 +95,16 @@ sta_req:
     dw 0, 0x301
     dd 3, 0
     db 17, 0                       ; cmd = GET_STATION
+    dw 0
+    dw 8, NL80211_ATTR_IFINDEX
+    dd 0
+; NL80211_CMD_GET_SCAN, dump, for one interface (ifindex at +24): the
+; kernel's list of networks heard, read without a new scan.
+scan_req:
+    dd 28
+    dw 0, 0x301
+    dd 4, 0
+    db 32, 0                       ; cmd = GET_SCAN
     dw 0
     dw 8, NL80211_ATTR_IFINDEX
     dd 0
@@ -247,6 +260,7 @@ wifi_query:
     mov [family], eax
     mov [iface_req + 4], ax
     mov [sta_req + 4], ax
+    mov [scan_req + 4], ax
 
     ; Find the first station-type interface and its SSID.
     lea rsi, [iface_req]
@@ -301,8 +315,51 @@ wifi_query:
     cmp dword [ifindex], 0
     je .wq_close
     cmp dword [ssid_len], 0
+    jne .wq_signal
+
+    ; After a quick reconnect the kernel can leave the SSID out of
+    ; GET_INTERFACE. Then take it from the scan list entry we are
+    ; connected to, as `iw dev X link` does.
+    mov eax, [ifindex]
+    mov [scan_req + 24], eax
+    lea rsi, [scan_req]
+    mov edx, 28
+    call nl_send
+.wq_sc_recv:
+    call nl_recv
+    test rax, rax
+    jle .wq_close
+    lea rbx, [nlbuf]
+    lea r13, [nlbuf + rax]
+.wq_sc_msg:
+    lea rax, [rbx + 16]
+    cmp rax, r13
+    ja .wq_sc_recv
+    mov r12d, [rbx]
+    cmp r12d, 16
+    jb .wq_close
+    movzx eax, word [rbx + 4]
+    cmp eax, NLMSG_DONE
+    je .wq_sc_done
+    cmp eax, NLMSG_ERROR
+    je .wq_close
+    cmp eax, [family]
+    jne .wq_sc_next
+    cmp dword [ssid_len], 0
+    jne .wq_sc_next                ; read the rest so the next dump starts clean
+    lea rdi, [rbx + 20]
+    lea rsi, [rbx + r12]
+    call parse_scan_attrs
+.wq_sc_next:
+    add r12d, 3
+    and r12d, ~3
+    add rbx, r12
+    jmp .wq_sc_msg
+.wq_sc_done:
+    cmp dword [ssid_len], 0
     je .wq_close                   ; not connected: no signal to read
 
+.wq_signal:
     ; Signal of the access point this interface is connected to.
     mov eax, [ifindex]
     mov [sta_req + 24], eax
@@ -385,6 +442,81 @@ parse_iface_attrs:
     add rdi, rcx
     jmp .pia_loop
 .pia_ret:
+    ret
+
+; rdi = first attribute, rsi = end. If the BSS has a status (we are
+; connected to it), copies its SSID element into ssid/ssid_len.
+parse_scan_attrs:
+.psc_loop:
+    lea rax, [rdi + 4]
+    cmp rax, rsi
+    ja .psc_ret
+    movzx ecx, word [rdi]
+    cmp ecx, 4
+    jb .psc_ret
+    movzx eax, word [rdi + 2]
+    and eax, 0x3fff
+    cmp eax, NL80211_ATTR_BSS
+    je .psc_bss
+    add ecx, 3
+    and ecx, ~3
+    add rdi, rcx
+    jmp .psc_loop
+.psc_bss:
+    lea r8, [rdi + 4]              ; nested attributes
+    lea r9, [rdi + rcx]            ; end of the nest
+    xor r10d, r10d                 ; information elements
+    xor r11d, r11d                 ; 1 = status seen
+.psc_inner:
+    lea rax, [r8 + 4]
+    cmp rax, r9
+    ja .psc_found
+    movzx edx, word [r8]
+    cmp edx, 4
+    jb .psc_found
+    movzx eax, word [r8 + 2]
+    and eax, 0x3fff
+    cmp eax, NL80211_BSS_STATUS
+    jne .psc_not_status
+    mov r11d, 1
+    jmp .psc_inner_next
+.psc_not_status:
+    cmp eax, NL80211_BSS_INFORMATION_ELEMENTS
+    jne .psc_inner_next
+    lea r10, [r8 + 4]
+    lea rsi, [r8 + rdx]            ; end of the elements
+.psc_inner_next:
+    add edx, 3
+    and edx, ~3
+    add r8, rdx
+    jmp .psc_inner
+.psc_found:
+    test r11d, r11d
+    jz .psc_ret
+    test r10, r10
+    jz .psc_ret
+.psc_ie:                           ; elements are id, length, data
+    lea rax, [r10 + 2]
+    cmp rax, rsi
+    ja .psc_ret
+    movzx ecx, byte [r10 + 1]
+    lea rax, [r10 + rcx + 2]
+    cmp rax, rsi
+    ja .psc_ret
+    cmp byte [r10], 0              ; element 0 is the SSID
+    je .psc_ssid
+    mov r10, rax
+    jmp .psc_ie
+.psc_ssid:
+    cmp ecx, 32
+    jbe .psc_len_ok
+    mov ecx, 32
+.psc_len_ok:
+    mov [ssid_len], ecx
+    lea rsi, [r10 + 2]
+    lea rdi, [ssid]
+    rep movsb
+.psc_ret:
     ret
 
 ; rdi = first attribute, rsi = end. Finds STA_INFO > SIGNAL.

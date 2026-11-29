@@ -235,10 +235,16 @@ find_cpu_zone:
     push rbx
     push r12
     push r13
+    ; The first zone that matches is not the best one: on Dell laptops
+    ; TCPU (zone 3) comes before x86_pkg_temp (zone 11), and a TCPU read
+    ; asks the firmware: 10 ms and 1.1 ms of CPU, against 0.05 ms for
+    ; x86_pkg_temp. So every zone is looked at and the best name wins.
+    mov r13d, 3                             ; best rank so far: 3 = none
+    xor ebx, ebx                            ; best zone so far
     xor r12d, r12d                          ; zone iterator
 .fcz_loop:
     cmp r12, 16
-    jge .fcz_miss
+    jge .fcz_done
     ; Build "/sys/class/thermal/thermal_zoneN/type"
     lea rdi, [zone_type_path]
     call build_type_path
@@ -250,27 +256,44 @@ find_cpu_zone:
     test rax, rax
     jle .fcz_next
     mov byte [zone_type_buf + rax], 0     ; ensure NUL-terminated
-    ; Compare against each candidate sensor name.
+    ; Rank it: x86_pkg_temp 0, coretemp 1, TCPU 2.
     lea rdi, [zone_type_buf]
     lea rsi, [sensor_x86]
     call str_eq
     test eax, eax
-    jnz .fcz_match
+    jnz .fcz_rank0
     lea rdi, [zone_type_buf]
     lea rsi, [sensor_coret]
     call str_eq
     test eax, eax
-    jnz .fcz_match
+    jnz .fcz_rank1
     lea rdi, [zone_type_buf]
     lea rsi, [sensor_tcpu]
     call str_eq
     test eax, eax
-    jnz .fcz_match
+    jz .fcz_next
+    mov eax, 2
+    jmp .fcz_ranked
+.fcz_rank1:
+    mov eax, 1
+    jmp .fcz_ranked
+.fcz_rank0:
+    xor eax, eax
+.fcz_ranked:
+    cmp eax, r13d
+    jae .fcz_next
+    mov r13d, eax
+    mov rbx, r12
+    test eax, eax
+    jz .fcz_done                            ; nothing beats x86_pkg_temp
 .fcz_next:
     inc r12
     jmp .fcz_loop
-.fcz_match:
+.fcz_done:
+    cmp r13d, 3
+    je .fcz_miss
     ; Build "/sys/class/thermal/thermal_zoneN/temp" into zone_path.
+    mov r12, rbx
     lea rdi, [zone_path]
     call build_temp_path
     xor eax, eax

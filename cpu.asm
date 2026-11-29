@@ -1,6 +1,9 @@
 ; cpu - print "C: NN% N.NN NN°" matching conky's CPU segment.
-; Samples /proc/stat twice (200ms apart) for instantaneous %, parses
-; /proc/loadavg for the 1-min average, reads thermal_zone0 for temp.
+; The % is the CPU use since the last run: each run keeps its /proc/stat
+; sample in /run/user/<uid>/chasm-cpu for the next one. The first run has
+; no sample to compare with, so it takes two, 200 ms apart. Sleeping made
+; a run cost 1.5 ms of CPU against 0.2 without. It also parses
+; /proc/loadavg for the 1-min average and reads the CPU's thermal zone.
 ;
 ; Build: nasm -f elf64 cpu.asm -o cpu.o && ld cpu.o -o cpu
 
@@ -10,10 +13,18 @@
 %define SYS_CLOSE     3
 %define SYS_NANOSLEEP 35
 %define SYS_EXIT      60
+%define SYS_GETUID    102
+%define O_WRONLY      0x1
+%define O_CREAT       0x40
+%define O_TRUNC       0x200
 
 section .data
 proc_stat:    db "/proc/stat", 0
 proc_load:    db "/proc/loadavg", 0
+run_user:     db "/run/user/"
+run_user_len  equ $ - run_user
+state_name:   db "/chasm-cpu"
+state_name_len equ $ - state_name
 ; "C: " prefix removed 2026-05-05 — strip's segment colour
 ; distinguishes the cpu segment from disk/etc.
 prefix:       db ""
@@ -29,11 +40,12 @@ sensor_tcpu:   db "TCPU", 10, 0
 
 section .bss
 buf1:    resb 256
-buf2:    resb 256
 load_buf: resb 64
 temp_buf: resb 32
 out_buf: resb 64
 sleep_ts: resq 2
+last:     resq 2                          ; total and idle jiffies
+state_path: resb 64                       ; /run/user/<uid>/chasm-cpu
 
 ; Built per-invocation by find_cpu_zone: e.g. "/sys/class/thermal/thermal_zone11/temp\0"
 zone_path: resb 64
@@ -43,42 +55,41 @@ zone_type_buf:  resb 64
 section .text
 global _start
 _start:
-    ; First snapshot of /proc/stat → buf1.
-    lea rdi, [proc_stat]
-    lea rsi, [buf1]
-    mov rdx, 256
+    call sample_stat                      ; this run's sample
+    mov r14, rax                          ; total
+    mov r15, rdx                          ; idle
+    ; The last run's sample, if there is one.
+    call build_state_path
+    lea rdi, [state_path]
+    lea rsi, [last]
+    mov rdx, 16
     call read_file
-    mov r12, rax                          ; bytes read
-
-    ; nanosleep 200ms = 200_000_000 ns.
+    cmp rax, 16
+    jne .fresh
+    mov rcx, r14
+    sub rcx, [last]                       ; total delta
+    jbe .fresh                            ; same tick, or counters behind
+    mov rbx, r15
+    sub rbx, [last + 8]                   ; idle delta
+    jmp .have_delta
+.fresh:
+    ; No sample to compare with: take a second one 200 ms later.
+    mov [last], r14
+    mov [last + 8], r15
     mov qword [sleep_ts + 0], 0
     mov qword [sleep_ts + 8], 200000000
     mov rax, SYS_NANOSLEEP
     lea rdi, [sleep_ts]
     xor esi, esi
     syscall
-
-    ; Second snapshot.
-    lea rdi, [proc_stat]
-    lea rsi, [buf2]
-    mov rdx, 256
-    call read_file
-    mov r13, rax
-
-    ; Both buffers start with "cpu  USER NICE SYSTEM IDLE IOWAIT IRQ SOFTIRQ ..."
-    ; Parse the aggregate line (first line, starts with "cpu " — note the
-    ; double space because cpu# is left-aligned). Sum jiffies for
-    ; non-idle vs total to get usage%.
-    lea rdi, [buf1]
-    call parse_cpu_jiffies
-    mov r14, rax                          ; total1
-    mov r15, rdx                          ; idle1
-    lea rdi, [buf2]
-    call parse_cpu_jiffies
-    sub rax, r14                          ; total delta
-    sub rdx, r15                          ; idle delta
-    mov rcx, rax                          ; total_d
-    mov rbx, rdx                          ; idle_d
+    call sample_stat
+    mov r14, rax
+    mov r15, rdx
+    mov rcx, rax
+    sub rcx, [last]
+    mov rbx, rdx
+    sub rbx, [last + 8]
+.have_delta:
     test rcx, rcx
     jz .pct_zero
     ; pct = (total_d - idle_d) * 100 / total_d
@@ -92,6 +103,28 @@ _start:
     xor eax, eax
 .have_pct:
     mov r12, rax                          ; cpu pct
+
+    ; Keep this sample for the next run. /run/user/<uid> belongs to the
+    ; user alone, so nobody else can plant a link there.
+    mov [last], r14
+    mov [last + 8], r15
+    mov rax, SYS_OPEN
+    lea rdi, [state_path]
+    mov esi, O_WRONLY | O_CREAT | O_TRUNC
+    mov edx, 0x180                        ; 0600
+    syscall
+    test rax, rax
+    js .not_kept
+    mov rbx, rax
+    mov rax, SYS_WRITE
+    mov rdi, rbx
+    lea rsi, [last]
+    mov edx, 16
+    syscall
+    mov rax, SYS_CLOSE
+    mov rdi, rbx
+    syscall
+.not_kept:
 
     ; Read /proc/loadavg → first whitespace-separated token.
     lea rdi, [proc_load]
@@ -190,6 +223,31 @@ _start:
     mov rax, SYS_EXIT
     xor edi, edi
     syscall
+
+; Reads /proc/stat into buf1 and parses its first line.
+; Returns rax = total jiffies, rdx = idle jiffies.
+sample_stat:
+    lea rdi, [proc_stat]
+    lea rsi, [buf1]
+    mov rdx, 256
+    call read_file
+    lea rdi, [buf1]
+    jmp parse_cpu_jiffies
+
+; Writes "/run/user/<uid>/chasm-cpu\0" into state_path.
+build_state_path:
+    lea rdi, [state_path]
+    lea rsi, [run_user]
+    mov rcx, run_user_len
+    call copy_n_local                     ; advances rdi
+    mov rax, SYS_GETUID
+    syscall                               ; keeps rdi
+    call itoa_local                       ; advances rdi
+    lea rsi, [state_name]
+    mov rcx, state_name_len
+    call copy_n_local
+    mov byte [rdi], 0
+    ret
 
 ; rdi = path, rsi = buffer, rdx = max bytes. Returns rax = bytes read.
 read_file:

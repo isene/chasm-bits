@@ -1,6 +1,6 @@
 # chasm-bits — the asmites
 
-![Version](https://img.shields.io/badge/version-0.1.5-blue) ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple) ![License](https://img.shields.io/badge/license-Unlicense-green) ![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-blue) ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
+![Version](https://img.shields.io/badge/version-0.1.6-blue) ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple) ![License](https://img.shields.io/badge/license-Unlicense-green) ![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-blue) ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
 
 Tiny per-segment programs for the [`strip`](https://github.com/isene/tile)
 status bar. Part of the [CHasm](https://github.com/isene/chasm) suite.
@@ -23,8 +23,8 @@ strip parses them and switches GC foreground per text-run.
 | Program | Source                                         | What it reports                |
 |---------|------------------------------------------------|--------------------------------|
 | date    | `/proc/uptime` + clock_gettime → HH:MM         | wall clock                     |
-| battery | `/sys/class/power_supply/BAT*/capacity` + status | percentage + charging glyph |
-| cpu     | `/proc/loadavg`                                | 1-minute load                  |
+| battery | `/sys/class/power_supply/BAT*/capacity`, status + `AC/online` | percentage + charging glyph |
+| cpu     | `/proc/stat`, `/proc/loadavg`, thermal zone    | use since the last run, load, temperature |
 | mem     | `/proc/meminfo`                                | available memory %             |
 | disk    | `statfs(2)` on `/`                             | free disk %                    |
 | ip      | `/proc/net/route` + `/proc/net/fib_trie`       | primary IPv4                   |

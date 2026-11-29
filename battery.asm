@@ -10,7 +10,8 @@
 ;       been overridden — silence is the good state.
 ;       Source: /run/user/$UID/wifi-pwrsave, 1 byte ('1'=ON, '0'=OFF),
 ;       written by ~/bin/wifi-pwrsave-state and wifi-stability-toggle.
-; Uses /sys/class/power_supply/BAT0/{capacity,status,power_now,energy_now}.
+; Uses /sys/class/power_supply/BAT0/{capacity,status,power_now,energy_now}
+; and AC/online.
 ; Optional argv[1] = battery name (default "BAT0").
 ;
 ; Build: nasm -f elf64 battery.asm -o battery.o && ld battery.o -o battery
@@ -28,6 +29,8 @@ sys_pre_len equ $ - sys_pre - 1
 default_bat: db "BAT0", 0
 suf_cap:    db "/capacity", 0
 suf_stat:   db "/status", 0
+ac_name:    db "AC", 0
+suf_online: db "/online", 0
 suf_power:  db "/power_now", 0
 suf_energy: db "/energy_now", 0
 suf_volt:   db "/voltage_now", 0
@@ -100,10 +103,24 @@ _start:
     call read_int_field
     mov r12, rax
 
-    ; Status (first letter) → r13.
+    ; Status (first letter) → r13. On battery, a read of status makes the
+    ; kernel ask the firmware twice whether a charger is in: 1.5 ms of
+    ; CPU. AC/online asks once (0.6 ms), so read it first, and read
+    ; status only with the charger in, or when there is no AC supply.
+    push r15
+    lea r15, [ac_name]
+    lea rdi, [suf_online]
+    call read_first_byte
+    pop r15
+    cmp al, '0'
+    jne .read_status
+    mov r13d, 'D'
+    jmp .have_status
+.read_status:
     lea rdi, [suf_stat]
     call read_first_byte
     mov r13, rax
+.have_status:
 
     ; Power_now (microwatts) → r14, energy_now (µWh) → rbx.
     ; If absent (charge-based battery), derive from voltage_now * current_now

@@ -121,6 +121,13 @@ _start:
     call read_first_byte
     mov r13, rax
 .have_status:
+    ; No capacity and no status: this machine has no such battery. Print
+    ; nothing, so strip gives the segment no room.
+    test r12, r12
+    jnz .a_bat
+    cmp r13b, '?'
+    je .no_bat
+.a_bat:
 
     ; Power_now (microwatts) → r14, energy_now (µWh) → rbx.
     ; If absent (charge-based battery), derive from voltage_now * current_now
@@ -311,6 +318,7 @@ _start:
     lea rsi, [out_buf]
     syscall
 
+.no_bat:
     mov rax, SYS_EXIT
     xor edi, edi
     syscall

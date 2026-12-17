@@ -4,7 +4,9 @@
 ;   HomeWifi      203.0.113.7  70% 104M
 ;
 ; The wifi name and signal come straight from the kernel over nl80211
-; (generic netlink): no iw, no awk, nothing forked on a normal run. The
+; (generic netlink): no iw, no awk, nothing forked on a normal run. With
+; no answer there it reads /dev/wifi, which SlopOS has: the name on the
+; first line, the signal in dBm on the second. The
 ; public IP and the speed live in cache files. They are refreshed only
 ; when the network changes (another SSID, or the VPN going up or down):
 ; then a background child runs curl, once for the IP and, on a new SSID,
@@ -113,6 +115,7 @@ offline:     db "offline", 10
 ip_cache:    db "/tmp/strip_ip_cache", 0
 speed_cache: db "/tmp/strip_speed_cache", 0
 ssid_cache:  db "/tmp/strip_last_ssid", 0
+wifi_dev:    db "/dev/wifi", 0
 key_path:    db "/tmp/strip_net_key", 0
 dev_null:    db "/dev/null", 0
 ppp_path:    db "/sys/class/net/ppp0/operstate", 0
@@ -169,6 +172,10 @@ _start:
     mov [envp], rcx
 
     call wifi_query
+    cmp dword [ssid_len], 0
+    jne .have_wifi
+    call wifi_devfile              ; no nl80211 answer: SlopOS's /dev/wifi
+.have_wifi:
     call build_key
     call key_changed               ; eax = 1 if the network changed
     test eax, eax
@@ -405,6 +412,58 @@ wifi_query:
     pop r13
     pop r12
     pop rbx
+    ret
+
+; wifi_devfile - fills ssid/ssid_len, and signal/have_signal when there is
+; a second line ("-55"), from /dev/wifi. Linux has no such file: nothing.
+wifi_devfile:
+    lea rdi, [wifi_dev]
+    lea rsi, [filebuf]
+    mov edx, 64
+    call read_file                 ; eax = bytes
+    xor ecx, ecx
+.wd_name:
+    cmp ecx, eax
+    jae .wd_ret                    ; no new line: no name
+    cmp byte [filebuf + rcx], 10
+    je .wd_nl
+    inc ecx
+    jmp .wd_name
+.wd_nl:
+    test ecx, ecx
+    jz .wd_ret
+    cmp ecx, 32
+    ja .wd_ret
+    mov [ssid_len], ecx
+    lea rsi, [filebuf]
+    lea rdi, [ssid]
+    rep movsb
+    mov ecx, [ssid_len]
+    inc ecx                        ; past the new line
+    cmp ecx, eax
+    jae .wd_ret
+    cmp byte [filebuf + rcx], '-'
+    jne .wd_ret
+    inc ecx
+    xor edx, edx
+.wd_dig:
+    cmp ecx, eax
+    jae .wd_sig
+    movzx r8d, byte [filebuf + rcx]
+    sub r8d, '0'
+    cmp r8d, 9
+    ja .wd_sig
+    imul edx, edx, 10
+    add edx, r8d
+    inc ecx
+    jmp .wd_dig
+.wd_sig:
+    test edx, edx
+    jz .wd_ret
+    neg edx
+    mov [signal], edx
+    mov byte [have_signal], 1
+.wd_ret:
     ret
 
 ; rdi = first attribute, rsi = end. Sets cand_idx, cand_type, cand_ssid/slen.

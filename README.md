@@ -1,6 +1,6 @@
 # chasm-bits — the asmites
 
-![Version](https://img.shields.io/badge/version-0.1.7-blue) ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple) ![License](https://img.shields.io/badge/license-Unlicense-green) ![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-blue) ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
+![Version](https://img.shields.io/badge/version-0.1.8-blue) ![Assembly](https://img.shields.io/badge/language-x86__64%20Assembly-purple) ![License](https://img.shields.io/badge/license-Unlicense-green) ![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-blue) ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
 
 Tiny per-segment programs for the [`strip`](https://github.com/isene/tile)
 status bar. Part of the [CHasm](https://github.com/isene/chasm) suite.
@@ -28,7 +28,7 @@ strip parses them and switches GC foreground per text-run.
 | mem     | `/proc/meminfo`                                | available memory %             |
 | disk    | `statfs(2)` on `/`                             | free disk %                    |
 | ip      | `/proc/net/route` + `/proc/net/fib_trie`       | primary IPv4                   |
-| net     | nl80211 (generic netlink) + cache files      | wifi name, public IP, signal %, speed; forks curl only when the network or VPN changes. Shows `offline` behind a captive portal and asks strip to refresh the moment the Internet works |
+| net     | nl80211 (generic netlink), or SlopOS's /dev/wifi, + cache files | wifi name, public IP, signal %, speed; forks curl only when the network or VPN changes. Shows `offline` behind a captive portal and asks strip to refresh the moment the Internet works |
 | ping    | forks `ping -c3`, parses the average           | ping ms in 3 characters (1K above 999); `--updown` adds ↕ |
 | sep     | (no input)                                     | colored separator glyph        |
 | wintitle| X11 GetInputFocus + GetProperty(_NET_WM_NAME)  | focused window title — `--length N` truncates with mid-string `…` AND right-pads with spaces so the segment occupies a constant width (lets you put it leftmost without the rest of the bar shifting around) |

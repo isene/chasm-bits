@@ -70,7 +70,7 @@
 %define NL80211_STA_INFO_SIGNAL 7
 %define NL80211_IFTYPE_STATION  2
 
-%define SSID_W      13             ; display width of the wifi name
+%define SSID_W      21             ; display width of the wifi name
 %define LINE_W      27             ; display width of the whole line
 %define NLBUF_SZ    32768
 
@@ -1034,7 +1034,7 @@ format_line:
     lea rsi, [san]
     cmp ebx, SSID_W
     jbe .fl_name_fits
-    mov ecx, SSID_W - 1            ; too long: 12 characters and "…"
+    mov ecx, SSID_W - 1            ; too long: 20 characters and "…"
     rep movsb
     lea rsi, [ellipsis]
     mov ecx, 3
